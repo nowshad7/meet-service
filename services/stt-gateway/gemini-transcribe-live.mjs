@@ -15,6 +15,18 @@ const failure = code => new TranscribeProviderError(code);
 // Speaker hint plus English for in-sentence switching; BCP-47 as the Live transcription docs ask.
 const regions = { bn: 'bn-IN', en: 'en-US' };
 
+// Close frames can echo credentials, URLs or request content. Retain only
+// recognized provider explanations in logs, alongside the numeric close code.
+function closeDetail(reason) {
+    const text = reason.toString();
+    if (/prepayment credits are depleted/i.test(text)) return 'prepayment_credits_depleted';
+    if (/quota|resource exhausted|rate limit/i.test(text)) return 'quota_exhausted';
+    if (/api key|permission denied|unauthenticated/i.test(text)) return 'access_denied';
+    if (/model.*(?:not found|not supported)/i.test(text)) return 'model_unavailable';
+    if (/internal (?:server )?error/i.test(text)) return 'internal_error';
+    return '';
+}
+
 export function languageCodes(language) {
     const base = language.split('-')[0].toLowerCase();
     return [...new Set([language.includes('-') ? language : regions[base] ?? language, 'en-US'])];
@@ -37,6 +49,11 @@ export function createProvider({ env = process.env, apiUrl = endpoint } = {}) {
         const ws = new WebSocket(url, { perMessageDeflate: false, maxPayload: 1024 * 1024,
             handshakeTimeout: config.SETUP_TIMEOUT_MS });
         const setupTimer = setTimeout(() => fail('setup_timeout'), config.SETUP_TIMEOUT_MS);
+        let turnBytes = 0, quietBytes = 0;
+        function endAudio() {
+            if (turnBytes) send({ realtimeInput: { activityEnd: {} } });
+            turnBytes = 0; quietBytes = 0;
+        }
         function stop() {
             if (conn.closed) return false;
             conn.closed = true; conn.ready = false; clearTimeout(setupTimer); ws.terminate();
@@ -52,6 +69,7 @@ export function createProvider({ env = process.env, apiUrl = endpoint } = {}) {
         }
         ws.on('open', () => {
             send({ setup: { model: `models/${model}`, generationConfig: { responseModalities: ['TEXT'] },
+                realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
                 inputAudioTranscription: { languageCodes: languageCodes(language) } } });
         });
         ws.on('message', data => {
@@ -76,13 +94,30 @@ export function createProvider({ env = process.env, apiUrl = endpoint } = {}) {
             fail(`http_${response.statusCode}`, [401, 403, 429].includes(response.statusCode));
         });
         ws.on('error', () => fail('socket_error'));
-        ws.on('close', code => fail(`closed_${code}`, [1007, 1008].includes(code)));
+        ws.on('close', (code, reason) => {
+            const detail = closeDetail(reason);
+            fail([`closed_${code}`, detail].filter(Boolean).join(':'),
+                [1007, 1008].includes(code) || ['prepayment_credits_depleted', 'quota_exhausted', 'access_denied'].includes(detail));
+        });
         Object.assign(conn, {
             bufferedAmount: () => ws.bufferedAmount,
             sendAudio(audio) {
+                // Some Jigasi streams stop between utterances; others supply
+                // continuous PCM. Finalize on a quiet tail or a bounded turn.
+                let quiet = true;
+                for (let i = 0; i < audio.length; i += 2) {
+                    if (Math.abs(audio.readInt16LE(i)) > 32) { quiet = false; break; }
+                }
+                if (!turnBytes) {
+                    if (quiet) return;
+                    send({ realtimeInput: { activityStart: {} } });
+                }
+                turnBytes += audio.length;
+                quietBytes = quiet ? quietBytes + audio.length : 0;
                 send({ realtimeInput: { audio: { data: audio.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
+                if (quietBytes >= 32000 * 0.7 || turnBytes >= 32000 * 30) endAudio();
             },
-            endAudio() { send({ realtimeInput: { audioStreamEnd: true } }); },
+            endAudio,
             close: stop
         });
         return conn;

@@ -40,16 +40,18 @@ test('setup asks for TEXT with Bangla+English codes; PCM waits for setupComplete
     const stream = open();
     await until(() => messages[0]?.length);
     assert.deepEqual(messages[0][0], { setup: { model: 'models/gemini-3.5-transcribe-live',
-        generationConfig: { responseModalities: ['TEXT'] }, inputAudioTranscription: { languageCodes: ['bn-IN', 'en-US'] } } });
+        generationConfig: { responseModalities: ['TEXT'] }, realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+        inputAudioTranscription: { languageCodes: ['bn-IN', 'en-US'] } } });
     const pcm = Buffer.from([0xff, 0x7f, 0, 0x80]);
     stream.write(pcm);
     await delay(20); assert.equal(messages[0].length, 1);
     peers[0].send(JSON.stringify({ setupComplete: {} }));
-    await until(() => messages[0].length === 2);
-    assert.equal(messages[0][1].realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
-    assert.deepEqual(audioOf(messages[0][1]), pcm);
+    await until(() => messages[0].length === 3);
+    assert.deepEqual(messages[0][1], { realtimeInput: { activityStart: {} } });
+    assert.equal(messages[0][2].realtimeInput.audio.mimeType, 'audio/pcm;rate=16000');
+    assert.deepEqual(audioOf(messages[0][2]), pcm);
     stream.endAudio();
-    await until(() => messages[0].at(-1).realtimeInput?.audioStreamEnd === true);
+    await until(() => messages[0].at(-1).realtimeInput?.activityEnd);
 });
 
 test('cumulative interims go straight through; inputTranscription finalizes; model text is ignored', async t => {
@@ -83,7 +85,7 @@ test('GoAway rotation overlaps on real sockets: no audio dropped, old utterance 
     stream.write(Buffer.alloc(3200, 1));
     await until(() => messages[0].some(m => audioOf(m)?.[0] === 1));
     peers[1].send(JSON.stringify({ setupComplete: {} }));
-    await until(() => messages[0].at(-1).realtimeInput?.audioStreamEnd);
+    await until(() => messages[0].at(-1).realtimeInput?.activityEnd);
     stream.write(Buffer.alloc(3200, 2));
     await until(() => messages[1].some(m => audioOf(m)?.[0] === 2));
     assert.ok(!messages[0].some(m => audioOf(m)?.[0] === 2), 'new audio goes only to the new session');
@@ -138,4 +140,29 @@ test('configuration fails with fixed errors', async () => {
         { GEMINI_TRANSCRIBE_DRAIN_MS: '0' }, { GEMINI_TRANSCRIBE_MAX_STREAMS: 'NaN' }]) {
         assert.throws(() => createProvider({ env: { GEMINI_API_KEY: 'test-only', ...settings } }), /invalid_config/);
     }
+});
+
+test('billing close logs a safe explanation and backs off without exposing the raw frame', async t => {
+    const { open, peers, messages, events, key } = await fixture(t);
+    open(); await until(() => messages[0]?.length);
+    peers[0].close(1011, 'Your prepayment credits are depleted. https://example.org/?key=' + key);
+    await until(() => events.some(([name]) => name === 'provider_reconnect'));
+    assert.deepEqual(events.find(([name]) => name === 'provider_error')[1],
+        { reason: 'closed_1011:prepayment_credits_depleted', cooldown: 1 });
+    assert.equal(events.find(([name]) => name === 'provider_reconnect')[1].wait_ms, 60000);
+    assert.doesNotMatch(JSON.stringify(events), new RegExp(key + '|example.org'));
+});
+
+test('continuous silence ends a turn once and resumed speech starts the next', async t => {
+    const { open, peers, messages } = await fixture(t);
+    const stream = open(); await until(() => messages[0]?.length);
+    peers[0].send(JSON.stringify({ setupComplete: {} }));
+    stream.write(Buffer.alloc(3200, 2));
+    for (let i = 0; i < 8; i++) stream.write(Buffer.alloc(3200));
+    await until(() => messages[0].some(m => m.realtimeInput?.activityEnd));
+    stream.endAudio();
+    stream.write(Buffer.alloc(3200, 3));
+    await until(() => messages[0].some(m => audioOf(m)?.[0] === 3));
+    const signals = messages[0].flatMap(m => Object.keys(m.realtimeInput ?? {}).filter(k => k !== 'audio'));
+    assert.deepEqual(signals, ['activityStart', 'activityEnd', 'activityStart']);
 });
