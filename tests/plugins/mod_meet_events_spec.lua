@@ -98,6 +98,194 @@ describe("mod_meet_events", function()
         assert.is_number(request.options.body.destroyed_at)
     end)
 
+    describe("dominant speaker time", function()
+        -- The same state machine as SpeakerStats in mod_speakerstats_component.lua shipped in
+        -- ghcr.io/jitsi/prosody:stable-11146-2, which meet-prosody is built on. It reads the fake clock.
+        local function new_speaker_stats()
+            local stats = {
+                totalDominantSpeakerTime = 0,
+                _dominantSpeakerStart = 0,
+                _isSilent = false,
+                _isDominantSpeaker = false,
+            }
+            function stats:setDominantSpeaker(is_now_dominant, silence)
+                local now = world.clock * 1000
+                if not self._isDominantSpeaker and is_now_dominant and not silence then
+                    self._dominantSpeakerStart = now
+                elseif self._isDominantSpeaker then
+                    if not is_now_dominant then
+                        if not self._isSilent then
+                            self.totalDominantSpeakerTime = self.totalDominantSpeakerTime
+                                + math.floor(now - self._dominantSpeakerStart)
+                            self._dominantSpeakerStart = 0
+                        end
+                    elseif self._isSilent and not silence then
+                        self._dominantSpeakerStart = now
+                    elseif not self._isSilent and silence then
+                        self.totalDominantSpeakerTime = self.totalDominantSpeakerTime
+                            + math.floor(now - self._dominantSpeakerStart)
+                        self._dominantSpeakerStart = 0
+                    end
+                end
+                self._isDominantSpeaker = is_now_dominant
+                self._isSilent = silence
+            end
+            return stats
+        end
+
+        local room
+
+        before_each(function()
+            room = create_room(main, "room@muc.meet.jitsi", "m-1")
+            room.speakerStats = {}
+        end)
+
+        local function join_speaker(resource)
+            local occupant = join(main, room, resource, { id = resource })
+            room.speakerStats[occupant.jid] = new_speaker_stats()
+            return occupant
+        end
+
+        local function speak(seconds)
+            world.clock = world.clock + seconds
+        end
+
+        -- What speakerstats does when a client reports itself as the dominant speaker.
+        local function becomes_dominant(occupant, silence)
+            local previous = room.speakerStats.dominantSpeakerId
+            if previous and previous ~= occupant.jid then
+                room.speakerStats[previous]:setDominantSpeaker(false, false)
+            end
+            room.speakerStats[occupant.jid]:setDominantSpeaker(true, silence or false)
+            room.speakerStats.dominantSpeakerId = occupant.jid
+        end
+
+        -- A presence leave: Prosody fires muc-occupant-pre-leave, where speakerstats closes the interval.
+        local function leaves(occupant)
+            room.speakerStats[occupant.jid]:setDominantSpeaker(false, false)
+            main:fire("muc-occupant-left", { room = room, occupant = occupant })
+        end
+
+        -- A kick or ban: Prosody fires muc-occupant-left without muc-occupant-pre-leave.
+        local function kicked(occupant)
+            main:fire("muc-occupant-left", { room = room, occupant = occupant })
+        end
+
+        -- End: room:destroy() runs room:clear(), which fires muc-occupant-left for each occupant
+        -- without muc-occupant-pre-leave, then fires muc-room-destroyed.
+        local function ends(...)
+            for _, occupant in ipairs({ ... }) do
+                main:fire("muc-occupant-left", { room = room, occupant = occupant })
+            end
+            main:fire("muc-room-destroyed", { room = room })
+        end
+
+        local function left_time(occupant)
+            local found
+            for _, request in ipairs(world.requests) do
+                local body = request.options.body
+                if body.event_name == "muc-occupant-left" and body.occupant.occupant_jid == occupant.jid then
+                    found = body.occupant.total_dominant_speaker_time
+                end
+            end
+            return found
+        end
+
+        local function destroyed_times()
+            local body = last_request().options.body
+            assert.equal("muc-room-destroyed", body.event_name)
+            local times = {}
+            for _, occupant in ipairs(body.all_occupants) do
+                times[occupant.id] = occupant.total_dominant_speaker_time
+            end
+            return times
+        end
+
+        it("counts the open interval of whoever is dominant at End", function()
+            local nusrat = join_speaker("nusrat")
+            local rafi = join_speaker("rafi")
+            becomes_dominant(nusrat)
+            speak(28)
+            becomes_dominant(rafi)
+            speak(28)
+            ends(nusrat, rafi)
+
+            assert.equal(28000, left_time(nusrat))
+            assert.equal(28000, left_time(rafi))
+            assert.same({ nusrat = 28000, rafi = 28000 }, destroyed_times())
+        end)
+
+        it("counts a speaker dominant until End and nothing for a listener never dominant", function()
+            local nusrat = join_speaker("nusrat")
+            local rafi = join_speaker("rafi")
+            becomes_dominant(nusrat)
+            speak(150)
+            ends(nusrat, rafi)
+
+            assert.same({ nusrat = 150000, rafi = 0 }, destroyed_times())
+        end)
+
+        it("counts a speaker dominant at a presence leave once", function()
+            local nusrat = join_speaker("nusrat")
+            local rafi = join_speaker("rafi")
+            becomes_dominant(nusrat)
+            speak(12)
+            leaves(nusrat)
+            speak(20)
+            becomes_dominant(rafi)
+            speak(5)
+            ends(rafi)
+
+            assert.equal(12000, left_time(nusrat))
+            assert.same({ nusrat = 12000, rafi = 5000 }, destroyed_times())
+        end)
+
+        it("counts the open interval of a speaker kicked while dominant", function()
+            local nusrat = join_speaker("nusrat")
+            becomes_dominant(nusrat)
+            speak(9)
+            kicked(nusrat)
+
+            assert.equal(9000, left_time(nusrat))
+        end)
+
+        it("sums every interval across dominance switches", function()
+            local nusrat = join_speaker("nusrat")
+            local rafi = join_speaker("rafi")
+            becomes_dominant(nusrat)
+            speak(10)
+            becomes_dominant(rafi)
+            speak(5)
+            becomes_dominant(nusrat)
+            speak(7)
+            ends(nusrat, rafi)
+
+            assert.same({ nusrat = 17000, rafi = 5000 }, destroyed_times())
+        end)
+
+        it("does not count time after the dominant speaker falls silent", function()
+            local nusrat = join_speaker("nusrat")
+            becomes_dominant(nusrat)
+            speak(4)
+            becomes_dominant(nusrat, true)
+            speak(30)
+            ends(nusrat)
+
+            assert.same({ nusrat = 4000 }, destroyed_times())
+        end)
+
+        it("closes out an occupant still active when the room is destroyed", function()
+            local nusrat = join_speaker("nusrat")
+            becomes_dominant(nusrat)
+            speak(6)
+            ends()
+
+            local occupant = last_request().options.body.all_occupants[1]
+            assert.equal(6000, occupant.total_dominant_speaker_time)
+            assert.is_number(occupant.left_at)
+        end)
+    end)
+
     it("copies only id, name and email without include_user_info", function()
         load({ include_user_info = false })
         local room = create_room(main, "room@muc.meet.jitsi", "m-1")

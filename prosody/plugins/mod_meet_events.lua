@@ -28,6 +28,7 @@ local json = require "util.json";
 local jid = require 'util.jid';
 local http = require "net.http";
 local timer = require 'util.timer';
+local socket = require 'socket';
 local util = module:require 'util';
 local is_healthcheck_room = util.is_healthcheck_room;
 
@@ -186,6 +187,22 @@ function EventData:on_occupant_joined(occupant_jid, event_origin, presence)
     return occupant_data;
 end
 
+--- Returns an occupant's dominant speaker time in milliseconds, including an interval that is still open.
+-- mod_speakerstats_component adds an interval to totalDominantSpeakerTime only when it closes, and it closes
+-- the leaver's interval on muc-occupant-pre-leave. Prosody fires that event only for a presence leave: a room
+-- destroy (End), a kick or a ban fires muc-occupant-left alone, so whoever is dominant then would get nothing
+-- for that interval. The stats object is only read, never changed, so speakerstats can still close the
+-- interval later without it being counted twice; it mirrors how speakerstats sums an open interval on join.
+local function dominant_speaker_time(stats)
+    local total = stats.totalDominantSpeakerTime or 0;
+    local started_at = stats._dominantSpeakerStart or 0;
+    if stats._isDominantSpeaker and not stats._isSilent and started_at > 0 then
+        total = total + math.max(0, math.floor(socket.gettime() * 1000 - started_at));
+    end
+
+    return total;
+end
+
 --- Handle occupant leaving room
 function EventData:on_occupant_leave(occupant_jid, room)
     local left_at = now();
@@ -198,7 +215,7 @@ function EventData:on_occupant_leave(occupant_jid, room)
 
     if include_speaker_stats and room.speakerStats then
         if room.speakerStats[occupant_jid] then
-            occupant_data['total_dominant_speaker_time'] = room.speakerStats[occupant_jid].totalDominantSpeakerTime
+            occupant_data['total_dominant_speaker_time'] = dominant_speaker_time(room.speakerStats[occupant_jid]);
         else
             occupant_data['total_dominant_speaker_time'] = 0
         end
@@ -315,6 +332,12 @@ local function room_destroyed(event)
     if not room_data then
         module:log("error", "(room destroyed) Room has no Event data - %s", room.jid);
         return;
+    end
+
+    -- Prosody fires muc-occupant-left for everyone still in the room before this event, so normally nobody
+    -- is active here. Close out anyone who is, so all_occupants still carries their left_at and speaking time.
+    for occupant_jid in pairs(room_data.active) do
+        room_data:on_occupant_leave(occupant_jid, room);
     end
 
     local payload = {
