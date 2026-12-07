@@ -124,6 +124,7 @@ function fake.new(options)
         hosts = {},
         verified_tokens = { ["good-token"] = true },
         asap_key_server = nil,
+        clock = 1000, -- seconds, as socket.gettime() returns
     }
 
     world.prosody = {
@@ -177,6 +178,7 @@ function fake.new(options)
             split = split_jid,
         },
         ["util.http"] = { formdecode = formdecode },
+        ["socket"] = { gettime = function() return world.clock end },
         ["util.timer"] = {
             add_task = function(delay, callback)
                 world.timers[#world.timers + 1] = { delay = delay, callback = callback }
