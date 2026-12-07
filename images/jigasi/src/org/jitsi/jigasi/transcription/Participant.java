@@ -502,6 +502,16 @@ public class Participant
         this.chatMember = chatMember;
     }
 
+    void publishCaptionAvailability(boolean available)
+    {
+        if (chatMember != null && chatMember.getChatRoom() instanceof ChatRoomJabberImpl room)
+        {
+            room.sendPresenceExtension(StandardExtensionElement.builder(
+                "jitsi_participant_captionProvider", "urn:meet:captions")
+                .setText(available ? "available" : "unavailable").build());
+        }
+    }
+
     /**
      * Get the identifier in the JID of this participant
      *

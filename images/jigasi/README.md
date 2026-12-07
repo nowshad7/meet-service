@@ -1,8 +1,6 @@
 # meet-jigasi
 
-`meet-jigasi` is the pinned `ghcr.io/jitsi/jigasi` image with one class changed: the per-speaker audio buffer in `org.jitsi.jigasi.transcription.Participant`.
-It is the only meet-service image that changes upstream code, and it exists only to make live captions faster.
-Everything else in the image is upstream.
+`meet-jigasi` patches the pinned Jigasi speaker buffer and the room's Whisper WebSocket receiver. The receiver handles provider availability separately from transcription results and publishes it in the transcriber's presence.
 
 ## Why
 
@@ -23,7 +21,7 @@ Two upstream bugs ride along:
   When the format leaves the rate unspecified, it assumes 20 ms packets.
 - It sends a copy of only the bytes written, once the configured time is collected, and flushes only what was written since the last send.
 - [`Participant`](src/org/jitsi/jigasi/transcription/Participant.java) uses it and copies each incoming packet before handing it to the executor.
-  Everything else in the file is the upstream source at the pinned commit.
+  It also publishes provider availability for the room.
 
 | Property | Default | Meaning |
 |---|---:|---|
@@ -34,12 +32,12 @@ A file of that name in the transcriber's data folder replaces it, as with the ot
 
 ## Build and upgrade
 
-The `jigasi` target in `images/Dockerfile` compiles the two classes against the jars of the pinned upstream image and replaces them in `jigasi.jar`.
+The `jigasi` target in `images/Dockerfile` compiles the patched classes against the pinned upstream jars and replaces them in `jigasi.jar`.
 The build fails unless the base image's `jigasi` package is exactly the version in [`JIGASI_VERSION`](JIGASI_VERSION), so an `UPSTREAM_VERSION` bump cannot silently swap in a different `Participant`.
 On an upgrade:
 
 1. Find the new package version with `docker run --rm --entrypoint dpkg-query ghcr.io/jitsi/jigasi:<tag> -W jigasi`; its suffix (`g<hash>`) is the Jigasi commit.
-2. Diff upstream `Participant.java` between the old and the new commit, and carry its changes into `src/`.
+2. Diff upstream `Participant.java` and `WhisperWebsocket.java` between the old and the new commit, and carry their changes into `src/`.
    If upstream has fixed the buffer itself, delete this image and go back to the stock one.
 3. Update `JIGASI_VERSION` and run `tests/jigasi-patch-check.sh`.
 

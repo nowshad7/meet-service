@@ -59,7 +59,7 @@ export function createStreamingProvider({ connect, failure, maxStreams, maxQueue
         return spare.conn;
     }
 
-    function openStream({ sessionId, language, sampleRate, onResult, onEvent }) {
+    function openStream({ sessionId, language, sampleRate, onResult, onEvent, onAvailability }) {
         if (sampleRate !== 16000 || typeof onResult !== 'function' || typeof language !== 'string' ||
             !languagePattern.test(language)) throw failure('invalid_audio');
         if (streams.size >= maxStreams) throw failure('stream_limit');
@@ -146,6 +146,7 @@ export function createStreamingProvider({ connect, failure, maxStreams, maxQueue
                     if (stopped) return;
                     if (conn === next) { event('provider_ready', { ms: Date.now() - conn.openedAt, warm: 0, rotation: 1 }); switchTo(conn); }
                     else if (conn === active) {
+                        onAvailability?.(true);
                         event('provider_ready', { ms: Date.now() - conn.openedAt, warm: conn.warm ? 1 : 0, rotation: 0 });
                         attempts = 0; scheduleRotate(conn); drain();
                     }
@@ -186,6 +187,7 @@ export function createStreamingProvider({ connect, failure, maxStreams, maxQueue
                         return;
                     }
                     if (conn !== active) return;
+                    onAvailability?.(false);
                     active = null; clearTimeout(rotateTimer);
                     // Commit what the failed session showed; words in flight are lost.
                     endDrain(); commit();
@@ -205,6 +207,7 @@ export function createStreamingProvider({ connect, failure, maxStreams, maxQueue
             warm.handlers = handlers(warm); warm.warm = true;
             active = warm;
             if (warm.ready) {
+                onAvailability?.(true);
                 event('provider_ready', { ms: 0, warm: 1, rotation: 0 });
                 scheduleRotate(warm); queueMicrotask(drain);
             }

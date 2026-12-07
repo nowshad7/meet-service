@@ -72,6 +72,20 @@ test('window stride, exact PCM and overlap metadata; idle finalizes overlap-only
     assert.equal(calls[3].audio.length, 1000); // idle reset already cleared prior overlap
 });
 
+test('provider availability transitions are separate from caption text and scoped to the speaker', async t => {
+    const { ws, messages } = await fixture(t, {
+        openStream({ onAvailability }) {
+            return { write() { for (const available of [true, false, false, true]) onAvailability(available); },
+                endAudio() {}, close() {} };
+        }
+    });
+    ws.send(frame('speaker', 'en'));
+    await until(() => messages.length === 3);
+    assert.deepEqual(messages.map(s => JSON.parse(s)), [true, false, true].map(available => ({
+        type: 'provider_status', participant_id: 'speaker', available, text: '', variance: 0
+    })));
+});
+
 test('language changes snapshot queued jobs and flush the previous language', async t => {
     const calls = [];
     const { ws } = await fixture(t, { async transcribe(job) { calls.push(job); await delay(20); return []; } });
