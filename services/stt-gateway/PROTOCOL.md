@@ -28,3 +28,5 @@ Example gateway response:
 
 `variance` is deliberately encoded with a decimal point even for zero, because JSON-simple parses integer tokens as `Long` and the adapter casts this field to `double` via `Double`.
 No extra message ID is invented: Jigasi assigns and retains that ID until a final response.
+
+The bundled Jigasi image also accepts `provider_status` messages containing a participant ID and a boolean `available`. It publishes the room's aggregate availability as the transcriber's `captionProvider` presence property. An empty `text` and decimal `variance` allow older receivers to ignore the update.

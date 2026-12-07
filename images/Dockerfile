@@ -29,8 +29,7 @@ FROM ghcr.io/jitsi/jibri:${UPSTREAM_VERSION} AS jibri
 ENV JIBRI_FINALIZE_RECORDING_SCRIPT_PATH=/usr/local/bin/meet-finalize.sh
 COPY --chmod=755 services/recording-finalize/finalize.sh /usr/local/bin/meet-finalize.sh
 
-# The one patched upstream image (see images/jigasi/README.md): Participant's
-# per-speaker audio buffer, compiled against and swapped into the pinned jar.
+# Compile the speaker buffer and provider status changes against the pinned jar.
 FROM ghcr.io/jitsi/jigasi:${UPSTREAM_VERSION} AS jigasi
 ENV MEET_RUN_CONFIG=/run/jigasi/config
 COPY images/s6/ /etc/s6-overlay/
@@ -46,7 +45,7 @@ RUN set -eu; \
     javac --release 17 -nowarn -cp "/usr/share/jigasi/jigasi.jar:/usr/share/jigasi/lib/*" -d classes \
       src/org/jitsi/jigasi/transcription/*.java; \
     cd classes; \
-    jar uf /usr/share/jigasi/jigasi.jar org/jitsi/jigasi/transcription/Participant*.class; \
+    jar uf /usr/share/jigasi/jigasi.jar org/jitsi/jigasi/transcription/*.class; \
     cd /; rm -rf /tmp/meet-jigasi
 USER s6
 

@@ -39,6 +39,20 @@ test('inactive, unauthorized, unsupported and malformed tokens do nothing', () =
     s.join(); s.tick(); assert.equal(s.calls.length, 0);
 });
 
+test('shows provider outage only for the hidden transcriber and clears it on recovery', () => {
+    const s = setup('en');
+    const getState = s.window.APP.store.getState;
+    s.window.APP.store.getState = () => ({ ...getState(), 'features/subtitles': { _requestingSubtitles: true } });
+    let visible = false, hidden = false, availability = 'unavailable';
+    const notice = { setAttribute() {}, remove() { visible = false; } };
+    s.window.document = { createElement: () => notice, body: { append() { visible = true; } } };
+    s.room.getParticipants = () => [{ isHidden: () => hidden, hasFeature: () => true, getProperty: () => availability }];
+    s.join(); s.tick(); assert.equal(visible, false);
+    hidden = true; s.tick(); assert.equal(visible, true);
+    assert.match(notice.textContent, /captions are unavailable/);
+    availability = 'available'; s.tick(); assert.equal(visible, false);
+});
+
 // A minimal Redux-like store with the pinned client's subtitles state shape.
 function autoSetup({ role = 'participant', autoStart = true, feature = true, settings = {}, storage = new Map() } = {}) {
     let tick;

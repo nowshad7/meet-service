@@ -113,6 +113,13 @@ export function createGateway(provider, options = {}) {
                 try {
                     stream = provider.openStream({ sessionId, participantId: s.id,
                         language: s.language, sampleRate: 16000,
+                        onAvailability(available) {
+                            if (closed || ws.readyState !== WebSocket.OPEN || s.available === available) return;
+                            s.available = available;
+                            // Empty text and decimal variance keep older Jigasi clients compatible.
+                            ws.send(JSON.stringify({ type: 'provider_status', participant_id: s.id, available,
+                                text: '' }).slice(0, -1) + ',"variance":0.0}');
+                        },
                         onResult(result) {
                             if (!closed && s.stream === stream) {
                                 try { send(s.id, result); } catch { /* invalid provider result */ }

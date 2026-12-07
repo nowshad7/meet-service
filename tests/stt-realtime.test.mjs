@@ -35,6 +35,10 @@ function harness(t, options = {}) {
     return { provider, conns, results, events, open };
 }
 const chunk = n => Buffer.alloc(3200, n);
+async function until(check) {
+    for (let i = 0; i < 200 && !check(); i++) await delay(5);
+    assert.ok(check());
+}
 
 test('audio queues until setup, then flows unchanged in 100 ms chunks; idle end waits for the queue', async t => {
     const { conns, open } = harness(t);
@@ -157,4 +161,20 @@ test('stream cap counts spares; invalid input is refused with fixed errors', t =
     assert.throws(() => provider.openStream({ sessionId: 'x', language: '../x', sampleRate: 16000, onResult() {} }), /invalid_audio/);
     const stream = streams[0];
     assert.throws(() => stream.write(Buffer.alloc(3)), /invalid_audio/);
+});
+
+test('availability reports the setup failure and the recovery once each, also across a rotation', async t => {
+    const { provider, conns } = harness(t, { sessionMs: 30 });
+    const availability = [];
+    const stream = provider.openStream({ sessionId: 'room', language: 'bn', sampleRate: 16000, onResult() {},
+        onAvailability: available => availability.push(available) });
+    t.after(() => stream.close());
+    conns[0].fail('closed_1011:prepayment_credits_depleted');
+    assert.deepEqual(availability, [false]);
+    await until(() => conns.length === 2);
+    conns[1].up();
+    assert.deepEqual(availability, [false, true]);
+    await until(() => conns.length === 3);
+    conns[2].up();
+    assert.deepEqual(availability, [false, true], 'a rotation keeps captions available');
 });

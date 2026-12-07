@@ -158,18 +158,19 @@ The default provider.
 Input transcription is requested in the speaker's language plus English (`bn-IN, en-US` for `bn`, `en-US` for `en`; region tags in the token pass through), so English words inside Bangla speech stay English.
 `interimInputTranscription` carries the whole current utterance and goes straight out as an interim caption; `inputTranscription` ends it as a final.
 Model text output is discarded.
-Gateway idle sends `audioStreamEnd`; later audio continues in the same session.
+The gateway opens a manual activity on the first non-silent chunk. It ends that activity on an input gap, 700 ms of quiet PCM, or 30 seconds of continuous input. Later speech starts a new activity on the same connection.
 
 The API limits these sessions to 10 minutes.
 The provider rotates each speaker's session after 9 minutes without losing audio or words:
 
 1. It opens the next session while the current one keeps streaming.
-2. Once the new session is ready, audio moves to it and the old one gets `audioStreamEnd`.
+2. Once the new session is ready, audio moves to it and the old one finishes its open activity.
 3. The old session finishes the words already sent, and its caption stays up until its final arrives (at most `GEMINI_TRANSCRIBE_DRAIN_MS`); text from the new session is shown right after.
 
 A server `goAway` starts the same rotation early.
 A broken connection commits the visible caption, keeps unsent audio within the queue limit and reconnects with backoff; words in flight on that connection are lost.
 Auth (401/403), quota (429) and policy closes (1007/1008) cool down for 60 seconds, as do more than five failed attempts in a row.
+Recognized close explanations appear as fixed log tokens, such as `closed_1011:prepayment_credits_depleted`. Participants with subtitles enabled see a notice while a speaker's provider connection is unavailable. Jigasi clears the notice after the affected connections recover or those speakers leave.
 
 | Setting | Default | Meaning |
 |---|---:|---|

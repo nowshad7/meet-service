@@ -11,6 +11,20 @@
     let startedAt = 0;
     let previous = {};
     let userStopped = false;
+    let providerNotice;
+
+    function showProviderNotice(show) {
+        if (show && !providerNotice) {
+            providerNotice = window.document.createElement('div');
+            providerNotice.className = 'meet-caption-notice';
+            providerNotice.setAttribute('role', 'status');
+            window.document.body.append(providerNotice);
+            providerNotice.textContent = 'Some live captions are unavailable. Reconnecting to the speech provider.';
+        } else if (!show && providerNotice) {
+            providerNotice.remove();
+            providerNotice = null;
+        }
+    }
 
     function options() {
         if (!window.config?.transcription?.enabled) {
@@ -103,8 +117,13 @@
         const room = window.APP?.conference?._room;
         const settings = options();
         if (!settings || !room?.isJoined()) {
+            showProviderNotice(false);
             return;
         }
+        const subtitles = window.APP.store.getState()['features/subtitles'];
+        showProviderNotice(subtitles?._requestingSubtitles && room.getParticipants?.().some(p =>
+            p.isHidden() && p.hasFeature('http://jitsi.org/protocol/transcriber')
+                && p.getProperty('captionProvider') === 'unavailable'));
         if (room !== appliedRoom) {
             room.setLocalParticipantProperty('transcription_language', settings.language);
             appliedRoom = room;

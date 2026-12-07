@@ -327,7 +327,8 @@ local function transcript_received(event)
         user_id = speaker.id;
         name = speaker.name;
         language = type(transcription.language) == "string" and transcription.language or nil;
-        start_ms = tonumber(transcription.timestamp) or received_ms;
+        -- The incoming JSON decoder uses floats. Emit integer milliseconds on the webhook.
+        start_ms = math.max(0, math.min(received_ms, math.floor(tonumber(transcription.timestamp) or received_ms)));
         end_ms = received_ms;
         text = text;
         order = #transcript.lines + 1;
