@@ -19,6 +19,18 @@ KEY=$(basename "$DIR")
 
 [ -n "$FILE" ] || { echo "$(date -Is) $KEY: no mp4 in $DIR"; exit 1; }
 
+if [ -n "${MEET_RECORDING_PUBLIC_URL:-}" ]; then
+    if [[ ! "$MEET_RECORDING_PUBLIC_URL" =~ ^https://[^/?#@[:space:]]+/?$ ]]; then
+        echo "$(date -Is) $KEY: MEET_RECORDING_PUBLIC_URL must be an HTTPS origin"
+        exit 1
+    fi
+    if [[ ! "$MEETING_URL" =~ ^https?://[^/?#[:space:]]+(/[^/?#[:space:]].*)$ ]]; then
+        echo "$(date -Is) $KEY: metadata has no meeting URL with a room path"
+        exit 1
+    fi
+    MEETING_URL="${MEET_RECORDING_PUBLIC_URL%/}${BASH_REMATCH[1]}"
+fi
+
 for DELAY in $RETRY_DELAYS; do
     sleep "$DELAY"
     if curl -fsS -o /dev/null -X PUT -T "$FILE" \

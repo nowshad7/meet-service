@@ -6,3 +6,4 @@ services:
     environment:
       - MEET_APP_API_URL
       - MEET_APP_API_TOKEN
+      - MEET_RECORDING_PUBLIC_URL

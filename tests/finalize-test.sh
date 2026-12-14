@@ -15,7 +15,7 @@ make_recording() {
   local dir="$WORK/recordings/$1"
   mkdir -p "$dir"
   echo video >"$dir/meeting.mp4"
-  echo '{"meeting_url":"https://meet.example.org/acme/room1","participants":[]}' >"$dir/metadata.json"
+  printf '{"meeting_url":"%s","participants":[]}\n' "${2:-https://meet.example.org/acme/room1}" >"$dir/metadata.json"
   echo "$dir"
 }
 
@@ -38,6 +38,7 @@ run_finalize() {
     "$FINALIZE" "$1" >"$WORK/out.log" 2>&1
 }
 
+unset MEET_RECORDING_PUBLIC_URL
 make_curl 0
 dir="$(make_recording 1791100990_acme_room1)"
 run_finalize "$dir" || fail "upload should succeed"
@@ -48,6 +49,15 @@ grep -qF "http://app.internal/meet/api/recordings/finished?key=1791100990_acme_r
   "$WORK/curl.log" || fail "should PUT to recordings/finished with key and meeting_url"
 grep -qxE '[0-9T:+-]+ 1791100990_acme_room1: uploaded' "$WORK/out.log" \
   || fail "should log the upload on its own line, got: $(<"$WORK/out.log")"
+
+# An upload must use the public HTTPS origin even when Jibri joins over internal HTTP.
+make_curl 0
+dir="$(make_recording 1791100992_acme_recording 'http://meet.example.org:18080/acme/7d986cf8-98c3-4c5d-8def-e2a82c31f811')"
+PUBLIC_URL=http://meet.example.org:18080 MEET_RECORDING_PUBLIC_URL=https://meet.example.org:18443/ \
+  run_finalize "$dir" || fail "upload with a public room URL should succeed"
+grep -qF -- '-X PUT' "$WORK/curl.log" || fail "should send a PUT"
+grep -qF 'http://app.internal/meet/api/recordings/finished?key=1791100992_acme_recording&meeting_url=https://meet.example.org:18443/acme/7d986cf8-98c3-4c5d-8def-e2a82c31f811' \
+  "$WORK/curl.log" || fail "should replace only the room origin for upload"
 
 make_curl 22
 dir="$(make_recording 1791100991_acme_room2)"
