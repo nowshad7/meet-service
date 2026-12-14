@@ -62,7 +62,12 @@ For three simultaneous class recordings, plan at least 4 free cores and 6 to 9 G
 | `MEET_FEATURES` contains `recording` | Adds the containers and settings above |
 | `MEET_RECORDERS` | Recorders, one per simultaneous recording (default `1`) |
 | `MEET_APP_API_URL`, `MEET_APP_API_TOKEN` | Upload target and bearer token |
+| `MEET_RECORDING_PUBLIC_URL` | Optional public HTTPS origin for `meeting_url`, for example `https://meet.example.org:8443` |
 | `JIBRI_*` | Upstream Jibri settings, passed through |
+
+Set `MEET_RECORDING_PUBLIC_URL` in `deployment.env` for a checkout, or in `.env` for published images, when Jibri joins at an internal address.
+The finalize script replaces the origin in `metadata.json` and keeps the room path; it leaves `PUBLIC_URL` alone.
+When unset, the script sends the URL from `metadata.json` unchanged.
 
 ## Contract
 
@@ -71,5 +76,5 @@ Moderators need `context.features.recording` in their join token to start a reco
 
 ## Tests
 
-`tests/finalize-test.sh` covers the upload request, deletion on success, retries and keeping the files on failure.
+`tests/finalize-test.sh` covers the upload request, public room URL override, deletion on success, retries and keeping the files on failure.
 `tests/run.sh` checks that `deploy/compose.yml` runs `MEET_RECORDERS` recorders and refuses a non-number, and `tests/meet-test.sh` the same setting and the health report in `scripts/meet`.
